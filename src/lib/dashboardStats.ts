@@ -221,16 +221,16 @@ function generateBaselineRequests(nowMs: number): RequestRecord[] {
 
       if (promptType === 'SIMPLE') {
         chosen = pickWeighted(rng, SIMPLE_MODELS);
-        tokens = randInt(rng, 68, 345);
+        tokens = randInt(rng, 1175, 3305);
       } else if (promptType === 'COMPLEX') {
         chosen = pickWeighted(rng, COMPLEX_MODELS);
-        tokens = randInt(rng, 420, 1480);
+        tokens = randInt(rng, 4480, 11940);
       } else if (promptType === 'MANUAL') {
         chosen = pickWeighted(rng, MANUAL_MODELS);
-        tokens = randInt(rng, 580, 1950);
+        tokens = randInt(rng, 5120, 14075);
       } else {
         chosen = pickWeighted(rng, CUSTOM_RULE_MODELS);
-        tokens = randInt(rng, 180, 620);
+        tokens = randInt(rng, 1920, 5545);
       }
 
       const cost = computeModelCost(chosen.model, tokens);
