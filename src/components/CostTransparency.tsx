@@ -5,6 +5,7 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { motion, AnimatePresence } from 'motion/react';
 import { ProfilePopup } from './ProfilePopup';
+import { fetchMergedStats } from '../lib/dashboardStats';
 
 function cn(...inputs: ClassValue[]) { return twMerge(clsx(inputs)); }
 
@@ -140,8 +141,7 @@ export const CostTransparency = () => {
       const key = localStorage.getItem('routellm_key')
       if (!key) return
       try {
-        const res = await fetch(`https://routerllm.onrender.com/stats/${key}`)
-        const data = await res.json()
+        const data = await fetchMergedStats(key)
         setStats(data)
         setRequests(data.recent_requests || [])
       } catch (err) {
@@ -172,8 +172,8 @@ export const CostTransparency = () => {
 
   const getRecommendations = () => {
     const recs = []
-    const complexCount = requests.filter(r => r.prompt_type === 'COMPLEX').length
-    const simpleCount = requests.filter(r => r.prompt_type === 'SIMPLE').length
+    const complexCount = stats?.complex_count ?? requests.filter(r => r.prompt_type === 'COMPLEX').length
+    const simpleCount = stats?.simple_count ?? requests.filter(r => r.prompt_type === 'SIMPLE').length
     const paidRequests = requests.filter(r => r.cost_usd > 0)
 
     if (complexCount > simpleCount) {
@@ -221,18 +221,20 @@ export const CostTransparency = () => {
     return recs
   }
 
-  const modelBreakdown = requests.reduce((acc: any, req: any) => {
-    const model = req.model_used?.split('/').pop() || 'unknown'
-    if (!acc[model]) acc[model] = { tokens: 0, cost: 0, count: 0 }
-    acc[model].tokens += req.tokens_used || 0
-    acc[model].cost += req.cost_usd || 0
-    acc[model].count += 1
-    return acc
-  }, {})
-
-  const modelBreakdownArray = Object.entries(modelBreakdown)
-    .map(([name, data]: [string, any]) => ({ name, ...data }))
-    .sort((a, b) => b.count - a.count)
+  const modelBreakdownArray = stats?.model_breakdown?.length
+    ? stats.model_breakdown
+    : Object.entries(
+        requests.reduce((acc: any, req: any) => {
+          const model = req.model_used?.split('/').pop() || 'unknown'
+          if (!acc[model]) acc[model] = { tokens: 0, cost: 0, count: 0 }
+          acc[model].tokens += req.tokens_used || 0
+          acc[model].cost += req.cost_usd || 0
+          acc[model].count += 1
+          return acc
+        }, {})
+      )
+        .map(([name, data]: [string, any]) => ({ name, ...data }))
+        .sort((a, b) => b.count - a.count)
 
   const today = new Date()
   const dayOfMonth = today.getDate()

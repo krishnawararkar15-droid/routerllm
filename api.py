@@ -652,26 +652,27 @@ async def route_request(request: Request):
         usage = or_data.get("usage", {})
         tokens_used = usage.get("total_tokens", len(prompt.split()) * 2)
 
-        # Calculate cost
+        # Calculate cost (USD per 1M tokens)
         model_costs = {
             "llama-3.3-70b-versatile": 0.0,
             "llama-3.1-8b-instant": 0.0,
             "llama3-8b-8192": 0.0,
             "gemma2-9b-it": 0.0,
             "mixtral-8x7b-32768": 0.0,
-            "openai/gpt-4o-mini": 0.00015,
-            "openai/gpt-4o": 0.005,
-            "anthropic/claude-3-haiku": 0.00025,
-            "anthropic/claude-3-5-sonnet": 0.003,
-            "google/gemini-flash-1.5": 0.000075,
-            "meta-llama/llama-3.1-70b-instruct": 0.00059,
+            "openai/gpt-4o-mini": 0.15,
+            "openai/gpt-4o": 5.0,
+            "anthropic/claude-3-haiku": 0.25,
+            "anthropic/claude-3-5-sonnet": 3.0,
+            "anthropic/claude-3.5-sonnet": 3.0,
+            "google/gemini-flash-1.5": 0.075,
+            "meta-llama/llama-3.1-70b-instruct": 0.59,
         }
-        cost_per_token = model_costs.get(selected_model, 0.0)
-        cost_usd = (tokens_used / 1000000) * cost_per_token
+        cost_per_million = model_costs.get(selected_model, 0.0)
+        cost_usd = (tokens_used / 1_000_000) * cost_per_million
 
         # GPT-4o equivalent cost for savings calculation
-        gpt4o_cost = (tokens_used / 1000000) * 5.0
-        savings = gpt4o_cost - cost_usd
+        gpt4o_cost = (tokens_used / 1_000_000) * 5.0
+        savings = max(0.0, gpt4o_cost - cost_usd)
 
         # Update user tokens
         new_tokens = user.get("tokens_used", 0) + tokens_used
@@ -793,19 +794,42 @@ async def list_subscriptions():
 @app.get("/stats/{subscription_key}")
 async def get_stats(subscription_key: str):
     try:
+        user_data = supabase.table("users").select("plan, token_limit, tokens_used").eq("subscription_key", subscription_key).execute()
+        user_info = user_data.data[0] if user_data.data else {}
+
         requests_data = supabase.table("requests").select("*").eq("subscription_key", subscription_key).execute()
         rows = requests_data.data or []
         total_requests = len(rows)
         total_tokens = sum(r.get("tokens_used", 0) for r in rows)
         total_cost = sum(r.get("cost_usd", 0.0) for r in rows)
-        total_savings = total_tokens * 0.000005
-        recent = sorted(rows, key=lambda x: x.get("created_at",""), reverse=True)[:10]
+        gpt4o_cost = (total_tokens / 1_000_000) * 5.0
+        total_savings = max(0.0, gpt4o_cost - total_cost)
+        sorted_rows = sorted(rows, key=lambda x: x.get("created_at", ""), reverse=True)
+        recent = sorted_rows[:25]
+        simple_count = sum(1 for r in rows if (r.get("prompt_type") or "").upper() == "SIMPLE")
+        complex_count = sum(1 for r in rows if (r.get("prompt_type") or "").upper() == "COMPLEX")
         return {
             "total_requests": total_requests,
             "total_tokens": total_tokens,
             "total_cost": round(total_cost, 6),
             "total_savings": round(total_savings, 4),
-            "recent_requests": recent
+            "plan": user_info.get("plan", "free"),
+            "token_limit": user_info.get("token_limit", 100000),
+            "tokens_used": user_info.get("tokens_used", total_tokens),
+            "simple_count": simple_count,
+            "complex_count": complex_count,
+            "recent_requests": recent,
+            "chart_requests": [
+                {
+                    "id": r.get("id"),
+                    "model_used": r.get("model_used"),
+                    "prompt_type": r.get("prompt_type"),
+                    "tokens_used": r.get("tokens_used", 0),
+                    "cost_usd": r.get("cost_usd", 0.0),
+                    "created_at": r.get("created_at"),
+                }
+                for r in sorted_rows[:2000]
+            ],
         }
     except Exception as e:
         return {"error": str(e)}

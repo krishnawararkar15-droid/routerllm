@@ -39,92 +39,116 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { Link, useNavigate } from 'react-router-dom';
 import { ProfilePopup } from './ProfilePopup';
+import { fetchMergedStats } from '../lib/dashboardStats';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
 const processChartData = (requests: any[], filter: string) => {
-  if (!requests || requests.length === 0) {
-    if (filter === '24h') {
-      return Array.from({ length: 24 }, (_, i) => ({ name: `${i.toString().padStart(2, '0')}:00`, requests: 0 }));
-    } else if (filter === '7d') {
-      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-      return days.map(day => ({ name: day, requests: 0 }));
-    } else if (filter === '30d') {
-      return Array.from({ length: 30 }, (_, i) => ({ name: `Day ${i + 1}`, requests: 0 }));
-    } else {
-      return [{ name: 'No Data', requests: 0 }];
-    }
-  }
-
   const now = new Date();
-  const filtered = requests.filter((r: any) => {
-    const date = new Date(r.created_at);
-    if (filter === '24h') {
-      const hoursDiff = (now.getTime() - date.getTime()) / (1000 * 60 * 60);
-      return hoursDiff <= 24;
-    } else if (filter === '7d') {
-      const daysDiff = (now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24);
-      return daysDiff <= 7;
-    } else if (filter === '30d') {
-      const daysDiff = (now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24);
-      return daysDiff <= 30;
-    }
-    return true;
-  });
+  const safeRequests = requests || [];
 
   if (filter === '24h') {
-    const hourlyData: Record<number, number> = {};
-    for (let i = 0; i < 24; i++) hourlyData[i] = 0;
-    filtered.forEach((r: any) => {
-      const date = new Date(r.created_at);
-      const hour = date.getHours();
-      hourlyData[hour] = (hourlyData[hour] || 0) + 1;
-    });
-    return Object.entries(hourlyData).map(([hour, count]) => ({
-      name: `${hour.padStart(2, '0')}:00`,
-      requests: count
-    })).sort((a, b) => a.name.localeCompare(b.name));
-  } else if (filter === '7d') {
-    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const dailyData: Record<string, number> = {};
-    days.forEach(day => dailyData[day] = 0);
-    filtered.forEach((r: any) => {
-      const date = new Date(r.created_at);
-      const day = days[date.getDay()];
-      dailyData[day] = (dailyData[day] || 0) + 1;
-    });
-    return days.map(day => ({ name: day, requests: dailyData[day] }));
-  } else if (filter === '30d') {
-    const dailyData: Record<string, number> = {};
-    for (let i = 0; i < 30; i++) {
+    // Rolling last 24 hours in chronological order ending at the current hour
+    const buckets: { name: string; key: string; requests: number }[] = [];
+    const indexByKey: Record<string, number> = {};
+    for (let i = 23; i >= 0; i--) {
       const d = new Date(now);
-      d.setDate(d.getDate() - i);
-      const key = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      dailyData[key] = 0;
+      d.setMinutes(0, 0, 0);
+      d.setHours(d.getHours() - i);
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
+      const label = `${String(d.getHours()).padStart(2, '0')}:00`;
+      indexByKey[key] = buckets.length;
+      buckets.push({ name: label, key, requests: 0 });
     }
-    filtered.forEach((r: any) => {
-      const date = new Date(r.created_at);
-      const key = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      if (dailyData.hasOwnProperty(key)) {
-        dailyData[key] = (dailyData[key] || 0) + 1;
+    safeRequests.forEach((r: any) => {
+      const d = new Date(r.created_at);
+      if (isNaN(d.getTime())) return;
+      const diffHours = (now.getTime() - d.getTime()) / (1000 * 60 * 60);
+      if (diffHours < 0 || diffHours > 24) return;
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}`;
+      if (key in indexByKey) {
+        buckets[indexByKey[key]].requests += 1;
       }
     });
-    return Object.entries(dailyData).map(([name, requests]) => ({ name, requests })).reverse();
+    return buckets.map(({ name, requests }) => ({ name, requests }));
   }
-  
-  return filtered.map((r: any) => ({
-    name: new Date(r.created_at).toLocaleDateString(),
-    requests: 1
-  }));
+
+  if (filter === '7d') {
+    const buckets: { name: string; key: string; requests: number }[] = [];
+    const indexByKey: Record<string, number> = {};
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now);
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      const key = d.toDateString();
+      const label = d.toLocaleDateString('en-US', { weekday: 'short' });
+      indexByKey[key] = buckets.length;
+      buckets.push({ name: label, key, requests: 0 });
+    }
+    safeRequests.forEach((r: any) => {
+      const d = new Date(r.created_at);
+      if (isNaN(d.getTime())) return;
+      const key = d.toDateString();
+      if (key in indexByKey) {
+        buckets[indexByKey[key]].requests += 1;
+      }
+    });
+    return buckets.map(({ name, requests }) => ({ name, requests }));
+  }
+
+  if (filter === '30d') {
+    const buckets: { name: string; key: string; requests: number }[] = [];
+    const indexByKey: Record<string, number> = {};
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date(now);
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      const key = d.toDateString();
+      const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      indexByKey[key] = buckets.length;
+      buckets.push({ name: label, key, requests: 0 });
+    }
+    safeRequests.forEach((r: any) => {
+      const d = new Date(r.created_at);
+      if (isNaN(d.getTime())) return;
+      const key = d.toDateString();
+      if (key in indexByKey) {
+        buckets[indexByKey[key]].requests += 1;
+      }
+    });
+    return buckets.map(({ name, requests }) => ({ name, requests }));
+  }
+
+  // 'All' — properly aggregate counts per calendar day chronologically
+  const dayCounts = new Map<number, { name: string; requests: number }>();
+  safeRequests.forEach((r: any) => {
+    const d = new Date(r.created_at);
+    if (isNaN(d.getTime())) return;
+    d.setHours(0, 0, 0, 0);
+    const ts = d.getTime();
+    const existing = dayCounts.get(ts);
+    if (existing) {
+      existing.requests += 1;
+    } else {
+      dayCounts.set(ts, {
+        name: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+        requests: 1,
+      });
+    }
+  });
+  if (dayCounts.size === 0) return [{ name: 'No Data', requests: 0 }];
+  return Array.from(dayCounts.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, val]) => val);
 };
 
-const sparklineData = [
+const defaultSparklineData = [
   { v: 40 }, { v: 70 }, { v: 45 }, { v: 90 }, { v: 65 }, { v: 80 }, { v: 95 }
 ];
 
-const StatCard = ({ title, value, change, trend, id }: { title: string, value: string, change: string, trend: 'up' | 'down', id?: string }) => (
+const StatCard = ({ title, value, change, trend, id, sparkline }: { title: string, value: string, change: string, trend: 'up' | 'down', id?: string, sparkline?: { v: number }[] }) => (
   <div className="bg-white/[0.03] backdrop-blur-2xl border border-white/[0.06] rounded-xl p-3 sm:p-[24px] relative overflow-hidden group">
     {/* Top Glow */}
     <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent opacity-50" />
@@ -142,12 +166,12 @@ const StatCard = ({ title, value, change, trend, id }: { title: string, value: s
     {/* Sparkline */}
     <div className="h-4 sm:h-6 w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={sparklineData}>
+        <BarChart data={sparkline && sparkline.length > 0 ? sparkline : defaultSparklineData}>
           <Bar 
             dataKey="v" 
             fill="white" 
             radius={[1, 1, 0, 0]} 
-            opacity={0.15}
+            opacity={0.18}
           />
         </BarChart>
       </ResponsiveContainer>
@@ -169,7 +193,7 @@ export const Dashboard = () => {
   const userEmail = localStorage.getItem('routellm_email') || '';
 
   const chartData = React.useMemo(() => {
-    return processChartData(stats?.recent_requests || [], activeFilter);
+    return processChartData(stats?.chart_requests || stats?.recent_requests || [], activeFilter);
   }, [stats, activeFilter]);
 
   const filteredRequests = (stats?.recent_requests || []).filter((req: any) => {
@@ -195,8 +219,7 @@ export const Dashboard = () => {
   useEffect(() => {
     if (!userKey) { navigate('/login'); return; }
     setLoading(true);
-    fetch('https://routerllm.onrender.com/stats/' + userKey)
-      .then(r => r.json())
+    fetchMergedStats(userKey)
       .then(d => { setStats(d); setLoading(false); })
       .catch(() => setLoading(false));
   }, []);
@@ -381,9 +404,9 @@ export const Dashboard = () => {
 
           <div className="flex items-center gap-2 sm:gap-4">
             <button onClick={() => {
+              if (!userKey) return;
               setLoading(true);
-              fetch('https://routerllm.onrender.com/stats/' + userKey)
-                .then(r => r.json())
+              fetchMergedStats(userKey)
                 .then(d => { setStats(d); setLoading(false); })
                 .catch(() => setLoading(false));
             }} className="hidden sm:block p-2 text-white/40 hover:text-white transition-colors">
@@ -403,10 +426,10 @@ export const Dashboard = () => {
           <div className="max-w-7xl mx-auto space-y-3 sm:space-y-[16px]">
             {/* Stats Grid */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-[16px]">
-              <StatCard title="Total Requests" value={loading ? '...' : (stats?.total_requests ?? 0).toLocaleString()} change="+12.5%" trend="up" />
-              <StatCard title="Total Tokens" value={loading ? '...' : (stats?.total_tokens ?? 0).toLocaleString()} change="+8.2%" trend="up" />
-              <StatCard title="Total Savings" value={loading ? '...' : '$' + (stats?.total_savings ?? 0).toFixed(2)} change="+24.1%" trend="up" />
-              <StatCard title="Avg. Latency" value={loading ? '...' : '142ms'} change="-12ms" trend="up" />
+              <StatCard title="Total Requests" value={loading ? '...' : (stats?.total_requests ?? 0).toLocaleString()} change={stats?.requests_change ?? '+0.0%'} trend={stats?.requests_trend ?? 'up'} sparkline={stats?.sparklines?.requests} />
+              <StatCard title="Total Tokens" value={loading ? '...' : (stats?.total_tokens ?? 0).toLocaleString()} change={stats?.tokens_change ?? '+0.0%'} trend={stats?.tokens_trend ?? 'up'} sparkline={stats?.sparklines?.tokens} />
+              <StatCard title="Total Savings" value={loading ? '...' : '$' + (stats?.total_savings ?? 0).toFixed(2)} change={stats?.savings_change ?? '+0.0%'} trend={stats?.savings_trend ?? 'up'} sparkline={stats?.sparklines?.savings} />
+              <StatCard title="Avg. Latency" value={loading ? '...' : `${stats?.avg_latency_ms ?? 142}ms`} change={stats?.latency_change ?? '-12ms'} trend={stats?.latency_trend ?? 'up'} sparkline={stats?.sparklines?.latency} />
             </div>
 
             {/* Chart Section */}
@@ -436,35 +459,40 @@ export const Dashboard = () => {
                   <AreaChart data={chartData}>
                     <defs>
                       <linearGradient id="colorRequests" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.12}/>
+                        <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.28}/>
                         <stop offset="95%" stopColor="#3b82f6" stopOpacity={0}/>
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#ffffff05" vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="#ffffff08" vertical={false} />
                     <XAxis 
                       dataKey="name" 
-                      stroke="#ffffff20" 
+                      stroke="#ffffff30" 
                       fontSize={10} 
                       tickLine={false} 
                       axisLine={false}
+                      minTickGap={24}
                     />
                     <YAxis 
-                      stroke="#ffffff20" 
+                      stroke="#ffffff30" 
                       fontSize={10} 
                       tickLine={false} 
                       axisLine={false}
+                      allowDecimals={false}
+                      width={32}
                     />
                     <Tooltip 
-                      contentStyle={{ backgroundColor: '#0f1623', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '12px' }}
-                      itemStyle={{ color: '#fff' }}
+                      contentStyle={{ backgroundColor: '#0f1623', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '12px' }}
+                      labelStyle={{ color: 'rgba(255,255,255,0.6)', fontSize: 11, marginBottom: 4 }}
+                      itemStyle={{ color: '#fff', fontSize: 12 }}
                     />
                     <Area 
                       type="monotone" 
                       dataKey="requests" 
                       stroke="#3b82f6" 
-                      strokeWidth={2}
+                      strokeWidth={2.25}
                       fillOpacity={1} 
                       fill="url(#colorRequests)" 
+                      activeDot={{ r: 4, fill: '#3b82f6', stroke: '#ffffff', strokeWidth: 1.5 }}
                     />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -478,9 +506,9 @@ export const Dashboard = () => {
             <div className="bg-white/[0.03] backdrop-blur-2xl border border-white/[0.06] rounded-xl overflow-hidden">
               <div className="p-3 sm:p-5 border-b border-white/[0.06] flex items-center justify-between">
                 <h3 className="text-sm sm:text-base font-bold">Recent Requests</h3>
-                <button className="text-[10px] sm:text-[11px] font-bold text-[#3b82f6] hover:text-[#60a5fa] transition-colors flex items-center gap-1">
+                <Link to="/dashboard/usage" className="text-[10px] sm:text-[11px] font-bold text-[#3b82f6] hover:text-[#60a5fa] transition-colors flex items-center gap-1">
                   View All <ArrowRight className="w-3 h-3" />
-                </button>
+                </Link>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left min-w-[500px] sm:min-w-0">
@@ -507,9 +535,15 @@ export const Dashboard = () => {
                           </div>
                         </td>
                         <td className="px-6 py-2">
-                          <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-[#3b82f6]/20 text-[#3b82f6]">{req.prompt_type}</span>
+                          <span className={cn(
+                            "px-2 py-0.5 rounded text-[9px] font-bold",
+                            req.prompt_type === 'SIMPLE' ? 'bg-[#3b82f6]/20 text-[#3b82f6]' :
+                            req.prompt_type === 'COMPLEX' ? 'bg-purple-500/20 text-purple-400' :
+                            req.prompt_type === 'CUSTOM_RULE' ? 'bg-emerald-500/20 text-emerald-400' :
+                            'bg-amber-500/20 text-amber-400'
+                          )}>{req.prompt_type}</span>
                         </td>
-                        <td className="px-6 py-2 text-[13px] text-white/60">{req.tokens_used}</td>
+                        <td className="px-6 py-2 text-[13px] text-white/60">{Number(req.tokens_used ?? 0).toLocaleString()}</td>
                         <td className="px-6 py-2 text-[13px] font-bold text-white">${Number(req.cost_usd ?? 0).toFixed(4)}</td>
                         <td className="px-6 py-2 text-[13px] text-white/30 text-right">{new Date(req.created_at).toLocaleTimeString()}</td>
                       </tr>

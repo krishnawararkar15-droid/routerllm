@@ -5,6 +5,7 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { motion, AnimatePresence } from 'motion/react';
 import { ProfilePopup } from './ProfilePopup';
+import { fetchMergedStats } from '../lib/dashboardStats';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -37,9 +38,9 @@ export const ApiKeys = () => {
       navigate('/login');
       return;
     }
-    fetch('https://routerllm.onrender.com/stats/' + userKey)
-      .then(r => r.json())
-      .then(d => setStats(d));
+    fetchMergedStats(userKey)
+      .then(d => setStats(d))
+      .catch(() => {});
   }, []);
 
   const copyKey = () => {

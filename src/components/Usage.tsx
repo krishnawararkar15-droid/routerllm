@@ -6,6 +6,7 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { motion, AnimatePresence } from 'motion/react';
 import { ProfilePopup } from './ProfilePopup';
+import { fetchMergedStats } from '../lib/dashboardStats';
 
 function cn(...inputs: ClassValue[]) { return twMerge(clsx(inputs)); }
 
@@ -139,23 +140,20 @@ export const Usage = () => {
 
   useEffect(() => {
     if (!userKey) { navigate('/login'); return; }
-    fetch('https://routerllm.onrender.com/stats/' + userKey)
-      .then(r => r.json())
+    fetchMergedStats(userKey)
       .then(d => { setStats(d); setLoading(false); })
       .catch(() => setLoading(false));
   }, []);
 
   const buildChartData = () => {
-    const days: Record<string, number> = {};
     const last7 = [];
     for (let i = 6; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
       const key = d.toLocaleDateString('en-US', { weekday: 'short' });
-      days[d.toDateString()] = 0;
       last7.push({ day: key, tokens: 0, date: d.toDateString() });
     }
-    (stats?.recent_requests || []).forEach((r: any) => {
+    (stats?.chart_requests || stats?.recent_requests || []).forEach((r: any) => {
       const date = new Date(r.created_at).toDateString();
       const found = last7.find(d => d.date === date);
       if (found) found.tokens += r.tokens_used || 0;
@@ -166,11 +164,11 @@ export const Usage = () => {
   const tokensUsed = stats?.total_tokens ?? stats?.tokens_used ?? 0;
   const tokenLimit = stats?.token_limit ?? 100000;
   const pct = Math.min(100, Math.round((tokensUsed / tokenLimit) * 100));
-  const simpleCount = (stats?.recent_requests || []).filter((r: any) => r.prompt_type?.toUpperCase() === 'SIMPLE').length;
-  const complexCount = (stats?.recent_requests || []).filter((r: any) => r.prompt_type?.toUpperCase() === 'COMPLEX').length;
+  const simpleCount = stats?.simple_count ?? (stats?.recent_requests || []).filter((r: any) => r.prompt_type?.toUpperCase() === 'SIMPLE').length;
+  const complexCount = stats?.complex_count ?? (stats?.recent_requests || []).filter((r: any) => r.prompt_type?.toUpperCase() === 'COMPLEX').length;
   const gpt4oCost = (tokensUsed * 0.000005).toFixed(4);
   const actualCost = (stats?.total_cost ?? 0).toFixed(4);
-  const saved = ((tokensUsed * 0.000005) - (stats?.total_cost ?? 0)).toFixed(4);
+  const saved = (stats?.total_savings ?? ((tokensUsed * 0.000005) - (stats?.total_cost ?? 0))).toFixed(4);
   const chartData = buildChartData();
 
   return (

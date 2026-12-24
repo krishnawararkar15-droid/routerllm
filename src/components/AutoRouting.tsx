@@ -7,6 +7,7 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { motion, AnimatePresence } from 'motion/react';
 import { ProfilePopup } from './ProfilePopup';
+import { fetchMergedStats } from '../lib/dashboardStats';
 
 function cn(...inputs: ClassValue[]) { return twMerge(clsx(inputs)); }
 
@@ -140,8 +141,7 @@ export const AutoRouting = () => {
 
   useEffect(() => {
     if (!userKey) { navigate('/login'); return; }
-    fetch('https://routerllm.onrender.com/stats/' + userKey)
-      .then(r => r.json())
+    fetchMergedStats(userKey)
       .then(d => setStats(d))
       .catch(e => console.error(e));
   }, []);
@@ -171,8 +171,8 @@ export const AutoRouting = () => {
     setTestLoading(false);
   };
 
-  const simpleCount = (stats?.recent_requests || []).filter((r: any) => r.prompt_type?.toUpperCase() === 'SIMPLE').length;
-  const complexCount = (stats?.recent_requests || []).filter((r: any) => r.prompt_type?.toUpperCase() === 'COMPLEX').length;
+  const simpleCount = stats?.simple_count ?? (stats?.recent_requests || []).filter((r: any) => r.prompt_type?.toUpperCase() === 'SIMPLE').length;
+  const complexCount = stats?.complex_count ?? (stats?.recent_requests || []).filter((r: any) => r.prompt_type?.toUpperCase() === 'COMPLEX').length;
   const total = simpleCount + complexCount;
   const simplePct = total > 0 ? Math.round((simpleCount / total) * 100) : 70;
   const complexPct = total > 0 ? Math.round((complexCount / total) * 100) : 30;

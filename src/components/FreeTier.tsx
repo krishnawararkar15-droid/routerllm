@@ -5,6 +5,7 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { motion, AnimatePresence } from 'motion/react';
 import { ProfilePopup } from './ProfilePopup';
+import { fetchMergedStats } from '../lib/dashboardStats';
 
 function cn(...inputs: ClassValue[]) { return twMerge(clsx(inputs)); }
 
@@ -143,8 +144,7 @@ export const FreeTier = () => {
 
   useEffect(() => {
     if (!userKey) { navigate('/login'); return; }
-    fetch(`https://routerllm.onrender.com/stats/${userKey}`)
-      .then(r => r.json())
+    fetchMergedStats(userKey)
       .then(d => { setStats(d); setLoading(false); })
       .catch(() => setLoading(false));
   }, []);
@@ -155,10 +155,10 @@ export const FreeTier = () => {
   const usagePercent = Math.min(100, Math.round((tokensUsed / tokenLimit) * 100));
   
   const recentRequests = stats?.recent_requests ?? [];
-  const simpleTokens = recentRequests
+  const simpleTokens = stats?.simple_tokens ?? recentRequests
     .filter((r: any) => r.prompt_type === 'SIMPLE')
     .reduce((sum: number, r: any) => sum + (r.tokens_used || 0), 0);
-  const complexTokens = recentRequests
+  const complexTokens = stats?.complex_tokens ?? recentRequests
     .filter((r: any) => r.prompt_type === 'COMPLEX')
     .reduce((sum: number, r: any) => sum + (r.tokens_used || 0), 0);
   const avgTokensPerRequest = stats?.total_requests > 0 ? Math.round(tokensUsed / stats.total_requests) : 0;

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { fetchMergedStats } from '../lib/dashboardStats';
 
 interface ProfilePopupProps {
   userEmail: string;
@@ -15,8 +16,7 @@ export const ProfilePopup: React.FC<ProfilePopupProps> = ({ userEmail, userPlan,
 
   useEffect(() => {
     if (userKey) {
-      fetch('https://routerllm.onrender.com/stats/' + userKey)
-        .then(r => r.json())
+      fetchMergedStats(userKey)
         .then(d => setStats(d))
         .catch(() => {});
     }
